@@ -20,6 +20,8 @@ data class CatalogRow(
     val zone: String? = null,
     val label: String? = null,
     val airing: Boolean = false,
+    val replay: Boolean = false,
+    val withheld: Boolean = false,
 ) {
     fun onAir(now: Long = System.currentTimeMillis()): Boolean {
         if (kind == Kind.EVENT || kind == Kind.SEASON) return airing
@@ -28,6 +30,16 @@ data class CatalogRow(
         if (endMs > 0L && now > endMs) return false
         if (startMs > 0L && endMs > 0L) return true
         return airing
+    }
+
+    /** A replay, or a session whose live window is open. Future and unreleased rows are not. */
+    fun watchable(now: Long = System.currentTimeMillis()): Boolean {
+        if (kind != Kind.SESSION && kind != Kind.CHANNEL && kind != Kind.LIVE) return true
+        if (replay) return true
+        if (withheld) return false
+        if (startMs > 0L && startMs > now) return false
+        if (airing && endMs > 0L && now > endMs) return false
+        return true
     }
 
     enum class Kind { LIVE, SEASON, EVENT, SESSION, CHANNEL, SEPARATOR, MORE, FILTER }
@@ -256,6 +268,7 @@ class F1Client(private val ascendon: String) {
                 val title = meta.string("title") ?: meta.string("titleBrief") ?: "Session"
                 val start = sessionStart(item, meta)
                 val order = if (start > 0L) start else sessionIndex(item)
+                val subtype = meta.string("contentSubtype")?.uppercase().orEmpty()
                 into += Triple(
                     order,
                     CatalogRow(
@@ -266,7 +279,9 @@ class F1Client(private val ascendon: String) {
                         endMs = sessionEnd(item, meta),
                         series = seriesOf(item, meta),
                         zone = zoneOf(meta),
-                        airing = meta.string("contentSubtype").equals("LIVE", true),
+                        airing = subtype == "LIVE",
+                        replay = subtype == "REPLAY",
+                        withheld = withheld(meta, subtype),
                     ),
                     seasonOf(meta, item),
                 )
@@ -309,6 +324,16 @@ class F1Client(private val ascendon: String) {
         is Number -> raw.toInt()
         is String -> raw.toIntOrNull()
         else -> null
+    }
+
+    private fun withheld(meta: JSONObject, subtype: String): Boolean {
+        if (subtype in UNAVAILABLE_SUBTYPES) return true
+        val attributes = meta.obj("emfAttributes") ?: return false
+        val status = listOf("SessionStatus", "Session_Status", "ContentStatus", "Content_Status", "PlaybackStatus")
+            .firstNotNullOfOrNull { attributes.string(it) }
+            ?.uppercase()
+            .orEmpty()
+        return status in UNAVAILABLE_SUBTYPES
     }
 
     private fun isSession(meta: JSONObject): Boolean {
@@ -489,6 +514,18 @@ class F1Client(private val ascendon: String) {
         private const val DEVICE_INFO =
             "device=web;screen=browser;os=android;browser=android;browserVersion=9;osVersion=9;appVersion=1.0;playerVersion=1.8.0;p=false"
         private const val TAG = "F1Client"
+        private val UNAVAILABLE_SUBTYPES = setOf(
+            "UPCOMING",
+            "PRELIVE",
+            "PRE-LIVE",
+            "PRE_LIVE",
+            "SCHEDULED",
+            "DELAYED",
+            "EMBARGOED",
+            "UNAVAILABLE",
+            "NOT_AVAILABLE",
+            "NOT AVAILABLE",
+        )
         private val RACE_ZONES = listOf(
             listOf("lusail", "losail", "qatar") to "Asia/Qatar",
             listOf("yas marina", "abu dhabi") to "Asia/Dubai",

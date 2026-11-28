@@ -1,0 +1,63 @@
+<?xml version="1.0" encoding="utf-8"?>
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/exit_dialog"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="#B3000000"
+    android:clickable="true"
+    android:focusable="false"
+    android:visibility="gone">
+
+    <LinearLayout
+        android:id="@+id/exit_card"
+        android:layout_width="@dimen/exit_dialog_width"
+        android:layout_height="wrap_content"
+        android:layout_gravity="center"
+        android:background="#F0121212"
+        android:clickable="true"
+        android:focusable="false"
+        android:orientation="vertical"
+        android:padding="@dimen/screen_padding">
+
+        <TextView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:paddingBottom="16dp"
+            android:text="@string/leave_stream"
+            android:textColor="@android:color/white"
+            android:textSize="@dimen/panel_title" />
+
+        <TextView
+            android:id="@+id/exit_stay"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:background="@drawable/row_background"
+            android:clickable="true"
+            android:focusable="true"
+            android:nextFocusDown="@id/exit_leave"
+            android:nextFocusLeft="@id/exit_stay"
+            android:nextFocusRight="@id/exit_stay"
+            android:nextFocusUp="@id/exit_stay"
+            android:padding="@dimen/row_padding"
+            android:text="@string/keep_watching"
+            android:textColor="@android:color/white"
+            android:textSize="@dimen/row_text" />
+
+        <TextView
+            android:id="@+id/exit_leave"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="8dp"
+            android:background="@drawable/row_background"
+            android:clickable="true"
+            android:focusable="true"
+            android:nextFocusDown="@id/exit_leave"
+            android:nextFocusLeft="@id/exit_leave"
+            android:nextFocusRight="@id/exit_leave"
+            android:nextFocusUp="@id/exit_stay"
+            android:padding="@dimen/row_padding"
+            android:text="@string/leave"
+            android:textColor="@android:color/white"
+            android:textSize="@dimen/row_text" />
+    </LinearLayout>
+</FrameLayout>

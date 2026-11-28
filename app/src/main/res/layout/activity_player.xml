@@ -50,4 +50,6 @@
         android:textColor="@android:color/white"
         android:textSize="@dimen/message_text"
         android:visibility="gone" />
+
+    <include layout="@layout/player_exit" />
 </FrameLayout>

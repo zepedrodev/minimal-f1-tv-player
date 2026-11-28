@@ -29,6 +29,7 @@ class SignInActivity : FragmentActivity() {
     private var pairing: Job? = null
     private var onTv = false
     private var webDestroyed = false
+    private var returned = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -90,9 +91,7 @@ class SignInActivity : FragmentActivity() {
                 DeviceLogin.Poll.Pending -> Unit
                 DeviceLogin.Poll.SlowDown -> interval = (interval + 5_000L).coerceAtMost(60_000L)
                 is DeviceLogin.Poll.Approved -> {
-                    SessionStore(this).save(result.token)
-                    lastSaved = null
-                    status.text = "Signed in. Press back to browse."
+                    completeSignIn(result.token)
                     return false
                 }
                 is DeviceLogin.Poll.Failed -> {
@@ -119,19 +118,25 @@ class SignInActivity : FragmentActivity() {
                 request.url.scheme != "https"
 
             override fun onPageFinished(view: WebView, url: String) {
-                if (webDestroyed) return
+                if (webDestroyed || returned) return
                 view.evaluateJavascript(SCAN_JWTS) { raw ->
-                    if (webDestroyed) return@evaluateJavascript
+                    if (webDestroyed || returned) return@evaluateJavascript
                     val token = F1Client.extractSubscription((raw ?: "") + "\n" + cookieJwts())
-                    if (token != null && token != lastSaved) {
-                        SessionStore(this@SignInActivity).save(token)
-                        lastSaved = token
-                        status.text = "Session saved. Press back to browse."
-                    }
+                    if (token != null && token != lastSaved) completeSignIn(token)
                 }
             }
         }
         web.loadUrl(LOGIN)
+    }
+
+    private fun completeSignIn(token: String) {
+        if (returned || isFinishing) return
+        returned = true
+        SessionStore(this).save(token)
+        lastSaved = token
+        window.decorView.post {
+            if (!isFinishing && !isDestroyed) finish()
+        }
     }
 
     private fun destroyWeb() {

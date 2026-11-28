@@ -1,7 +1,7 @@
 package app.minimalf1.tvplayer
 
-import android.app.ActivityManager
 import android.content.res.Configuration
+import android.graphics.Point
 import android.os.Build
 import android.os.Bundle
 import android.window.OnBackInvokedDispatcher
@@ -41,6 +41,9 @@ class PlayerActivity : FragmentActivity() {
     private lateinit var optionsPanel: View
     private lateinit var optionsList: VerticalGridView
     private lateinit var playerView: PlayerView
+    private lateinit var exitDialog: View
+    private lateinit var exitStay: View
+    private lateinit var exitLeave: View
     private lateinit var qualityStore: QualityStore
     private val ui = Handler(Looper.getMainLooper())
     private var stickyMessage = false
@@ -48,6 +51,7 @@ class PlayerActivity : FragmentActivity() {
     private val hideMessage = Runnable {
         if (!stickyMessage) message.visibility = View.GONE
     }
+    private var backHandled = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -56,10 +60,24 @@ class PlayerActivity : FragmentActivity() {
         playerView = findViewById(R.id.player_view)
         optionsPanel = findViewById(R.id.options_panel)
         optionsList = findViewById(R.id.options_list)
+        exitDialog = findViewById(R.id.exit_dialog)
+        exitStay = findViewById(R.id.exit_stay)
+        exitLeave = findViewById(R.id.exit_leave)
+        findViewById<View>(R.id.exit_card).setOnClickListener { }
+        exitDialog.setOnClickListener { dismissExitDialog() }
+        exitStay.setOnClickListener { dismissExitDialog() }
+        exitLeave.setOnClickListener { finish() }
         ScreenLayout.sizePanel(optionsPanel)
+        playerView.setControllerVisibilityListener(
+            PlayerView.ControllerVisibilityListener { visibility ->
+                if (visibility == View.VISIBLE && exitDialog.visibility == View.VISIBLE) {
+                    playerView.hideController()
+                }
+            },
+        )
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             onBackInvokedDispatcher.registerOnBackInvokedCallback(OnBackInvokedDispatcher.PRIORITY_DEFAULT) {
-                if (optionsPanel.visibility == View.VISIBLE) closeOptions() else finish()
+                handleBack()
             }
         }
         playerView.findViewById<View>(androidx.media3.ui.R.id.exo_settings)?.setOnClickListener { openOptions() }
@@ -147,18 +165,12 @@ class PlayerActivity : FragmentActivity() {
         clearMessage()
     }
 
-    override fun onKeyDown(keyCode: Int, event: KeyEvent): Boolean {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU &&
-            keyCode == KeyEvent.KEYCODE_BACK && event.repeatCount == 0 &&
-            optionsPanel.visibility == View.VISIBLE
-        ) {
-            closeOptions()
+    override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+        if (isBackKey(event.keyCode)) {
+            if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) handleBack()
             return true
         }
-        return super.onKeyDown(keyCode, event)
-    }
-
-    override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+        if (exitDialog.visibility == View.VISIBLE) return super.dispatchKeyEvent(event)
         val menuOpen = optionsPanel.visibility == View.VISIBLE
         if (isOptionsKey(event.keyCode)) {
             if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) {
@@ -194,6 +206,39 @@ class PlayerActivity : FragmentActivity() {
         }
         return super.dispatchKeyEvent(event)
     }
+
+    private fun handleBack() {
+        if (backHandled) return
+        backHandled = true
+        when {
+            exitDialog.visibility == View.VISIBLE -> dismissExitDialog()
+            optionsPanel.visibility == View.VISIBLE -> closeOptions()
+            transportVisible() -> playerView.hideController()
+            else -> showExitDialog()
+        }
+        window.decorView.post { backHandled = false }
+    }
+
+    private fun showExitDialog() {
+        playerView.hideController()
+        exitDialog.visibility = View.VISIBLE
+        exitStay.post { exitStay.requestFocus() }
+    }
+
+    private fun dismissExitDialog() {
+        if (exitDialog.visibility != View.VISIBLE) return
+        exitDialog.visibility = View.GONE
+        playerView.requestFocus()
+    }
+
+    private fun transportVisible(): Boolean {
+        if (playerView.isControllerFullyVisible) return true
+        val controller = playerView.findViewById<View>(androidx.media3.ui.R.id.exo_controller) ?: return false
+        return controller.visibility == View.VISIBLE && controller.alpha > 0f
+    }
+
+    private fun isBackKey(keyCode: Int): Boolean =
+        keyCode == KeyEvent.KEYCODE_BACK || keyCode == KeyEvent.KEYCODE_ESCAPE
 
     private fun openOptions() {
         val exo = player ?: return
@@ -324,20 +369,22 @@ class PlayerActivity : FragmentActivity() {
     }
 
     private fun applyQuality(exo: ExoPlayer, quality: Quality) {
-        val lowRam = isLowRam()
-        val builder = exo.trackSelectionParameters.buildUpon()
-        when {
-            quality == Quality.P720 || (quality == Quality.AUTO && lowRam) ->
-                builder.setMaxVideoSize(1280, 720)
-            else -> builder.setMaxVideoSize(1920, 1080)
+        val (screenWidth, screenHeight) = nativeVideoSize()
+        val (chosenWidth, chosenHeight) = when (quality) {
+            Quality.P720 -> 1280 to 720
+            Quality.P1080 -> 1920 to 1080
+            Quality.AUTO -> screenWidth to screenHeight
         }
-        exo.trackSelectionParameters = builder.build()
+        exo.trackSelectionParameters = exo.trackSelectionParameters.buildUpon()
+            .setMaxVideoSize(minOf(chosenWidth, screenWidth), minOf(chosenHeight, screenHeight))
+            .build()
     }
 
-    private fun isLowRam(): Boolean {
-        val info = ActivityManager.MemoryInfo()
-        (getSystemService(ACTIVITY_SERVICE) as ActivityManager).getMemoryInfo(info)
-        return info.totalMem < 3L * 1024 * 1024 * 1024
+    @Suppress("DEPRECATION")
+    private fun nativeVideoSize(): Pair<Int, Int> {
+        val point = Point()
+        windowManager.defaultDisplay.getRealSize(point)
+        return maxOf(point.x, point.y).coerceAtLeast(1) to minOf(point.x, point.y).coerceAtLeast(1)
     }
 
     private fun show(text: String, sticky: Boolean = false) {

@@ -49,4 +49,6 @@
         android:textColor="@android:color/white"
         android:textSize="22sp"
         android:visibility="gone" />
+
+    <include layout="@layout/player_exit" />
 </FrameLayout>

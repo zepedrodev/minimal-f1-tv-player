@@ -1,7 +1,10 @@
 <resources>
-    <string name="app_name">minimal-f1-tv-player</string>
+    <string name="app_name">Minimal F1 TV Player</string>
     <string name="sign_in">Sign in</string>
     <string name="player_check">Player check</string>
     <string name="signed_in_hint">Signed in. Choose a season.</string>
     <string name="live_now">Live now</string>
+    <string name="leave_stream">Leave this stream?</string>
+    <string name="keep_watching">Keep watching</string>
+    <string name="leave">Leave</string>
 </resources>

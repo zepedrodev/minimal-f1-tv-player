@@ -10,4 +10,5 @@
     <dimen name="separator_text">16sp</dimen>
     <dimen name="separator_padding">22dp</dimen>
     <dimen name="status_text">28sp</dimen>
+    <dimen name="exit_dialog_width">480dp</dimen>
 </resources>

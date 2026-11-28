@@ -208,6 +208,10 @@ class BrowseActivity : FragmentActivity() {
     )
 
     private fun homeRows(weekends: HomeWeekends): List<CatalogRow> = buildList {
+        val summary = seriesSummary(weekends.live)
+        weekends.live.forEach { session ->
+            add(session.copy(label = sessionLabel(session)))
+        }
         weekends.current?.let {
             add(CatalogRow("Current Weekend", "current-weekend", CatalogRow.Kind.SEPARATOR))
             add(it)
@@ -221,7 +225,11 @@ class BrowseActivity : FragmentActivity() {
             add(it)
         }
         addAll(seasonRows().map { season ->
-            if (weekends.liveYear != null && season.id == weekends.liveYear) season.copy(airing = true) else season
+            if (weekends.liveYear != null && season.id == weekends.liveYear) {
+                season.copy(airing = true, series = summary)
+            } else {
+                season
+            }
         })
     }
 
@@ -257,15 +265,43 @@ class BrowseActivity : FragmentActivity() {
             if (next == null) next = earliestFuture(following, now)
         }
         val meeting = current
-        val live = meeting != null &&
-            runCatching { client.sessions(meeting.id).any { it.onAir(now) } }.getOrDefault(false)
+        val live = if (meeting == null) {
+            emptyList()
+        } else {
+            orderLive(
+                runCatching { client.sessions(meeting.id).filter { it.onAir(now) } }
+                    .getOrDefault(emptyList())
+                    .distinctBy { it.id },
+            )
+        }
+        val summary = seriesSummary(live)
         return HomeWeekends(
-            current = if (live) meeting.copy(airing = true) else meeting,
+            current = if (live.isNotEmpty() && meeting != null) meeting.copy(airing = true, series = summary) else meeting,
             previous = previous,
             next = next,
-            liveYear = if (live) currentYear else null,
+            liveYear = if (live.isNotEmpty()) currentYear else null,
+            live = live,
         )
     }
+
+    private fun orderLive(sessions: List<CatalogRow>): List<CatalogRow> =
+        sessions.sortedWith(
+            compareBy<CatalogRow> { seriesRank(it.series) }
+                .thenBy { if (it.startMs > 0L) it.startMs else Long.MAX_VALUE }
+                .thenBy { it.title },
+        )
+
+    private fun seriesRank(name: String?): Int {
+        val index = SERIES_RANK.indexOf(name)
+        return if (index < 0) SERIES_RANK.size else index
+    }
+
+    private fun seriesSummary(sessions: List<CatalogRow>): String? =
+        sessions.mapNotNull { row -> row.series?.takeIf { it.isNotBlank() && it != "Other" } }
+            .distinct()
+            .sortedWith(seriesOrder)
+            .joinToString(" · ")
+            .ifBlank { null }
 
     private fun withLiveMeetings(client: F1Client, meetings: List<CatalogRow>): List<CatalogRow> {
         val now = System.currentTimeMillis()
@@ -273,8 +309,8 @@ class BrowseActivity : FragmentActivity() {
             val underway = meeting.startMs in 1..now && finishOf(meeting) >= now
             if (!underway) meeting
             else {
-                val live = runCatching { client.sessions(meeting.id).any { it.onAir(now) } }.getOrDefault(false)
-                if (live) meeting.copy(airing = true) else meeting
+                val live = runCatching { client.sessions(meeting.id).filter { it.onAir(now) } }.getOrDefault(emptyList())
+                if (live.isEmpty()) meeting else meeting.copy(airing = true, series = seriesSummary(live))
             }
         }
     }
@@ -321,6 +357,7 @@ class BrowseActivity : FragmentActivity() {
     }
 
     private fun onRow(row: CatalogRow) {
+        if (!row.watchable()) return
         when (row.kind) {
             CatalogRow.Kind.SEPARATOR -> return
             CatalogRow.Kind.MORE -> {
@@ -358,7 +395,14 @@ class BrowseActivity : FragmentActivity() {
                         CatalogRow.Kind.SEASON -> withLiveMeetings(client, client.meetings(row.id))
                         CatalogRow.Kind.EVENT -> client.sessions(row.id)
                         CatalogRow.Kind.SESSION -> client.channels(row.id).map { channel ->
-                            channel.copy(startMs = row.startMs, endMs = row.endMs, airing = row.airing)
+                            channel.copy(
+                                startMs = row.startMs,
+                                endMs = row.endMs,
+                                series = row.series,
+                                airing = row.airing,
+                                replay = row.replay,
+                                withheld = row.withheld,
+                            )
                         }
                         CatalogRow.Kind.CHANNEL,
                         CatalogRow.Kind.SEPARATOR,
@@ -391,14 +435,13 @@ class BrowseActivity : FragmentActivity() {
                 }
                 val meetings = if (row.kind == CatalogRow.Kind.SEASON) rows else null
                 val sessions = if (row.kind == CatalogRow.Kind.EVENT) rows else null
-                val series = if (row.kind == CatalogRow.Kind.EVENT) "F1" else null
                 val shown = when (row.kind) {
                     CatalogRow.Kind.SEASON -> arrangeMeetings(rows, expanded = false)
-                    CatalogRow.Kind.EVENT -> arrangeSessions(rows, series)
+                    CatalogRow.Kind.EVENT -> arrangeSessions(rows, null)
                     else -> rows
                 }
-                val note = if (row.kind == CatalogRow.Kind.EVENT && shown.isEmpty()) "No F1 sessions." else null
-                stack.addLast(Screen(row.title, shown, note, meetings, sessions = sessions, series = series))
+                val note = if (row.kind == CatalogRow.Kind.EVENT && shown.isEmpty()) "No sessions." else null
+                stack.addLast(Screen(row.title, shown, note, meetings, sessions = sessions, series = null))
                 render(stack.last())
             }
         }
@@ -502,9 +545,7 @@ class BrowseActivity : FragmentActivity() {
     }
 
     private fun sessionLabel(row: CatalogRow): String {
-        val name = row.series?.takeIf { it != "F1" && !row.title.contains(it, ignoreCase = true) }
-            ?.let { "$it  ${row.title}" }
-            ?: row.title
+        val name = row.title
         if (row.startMs <= 0L) return name
         val local = Instant.ofEpochMilli(row.startMs).atZone(ZoneId.systemDefault())
         val trackZone = row.zone?.let { runCatching { ZoneId.of(it) }.getOrNull() } ?: return "$name\n${clock(local, withDay = false)}"
@@ -567,6 +608,7 @@ class BrowseActivity : FragmentActivity() {
         val previous: CatalogRow?,
         val next: CatalogRow?,
         val liveYear: String? = null,
+        val live: List<CatalogRow> = emptyList(),
     )
 
     private data class Screen(
@@ -591,12 +633,46 @@ class BrowseActivity : FragmentActivity() {
 }
 
 private fun marked(row: CatalogRow): CharSequence {
-    val body = row.label ?: row.title
-    if (!row.onAir()) return body
-    val text = SpannableString("LIVE   $body")
-    text.setSpan(ForegroundColorSpan(0xFFFF3B30.toInt()), 0, 4, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
-    text.setSpan(StyleSpan(Typeface.BOLD), 0, 4, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+    val body = withoutSeriesPrefix(row.label ?: row.title, row.series)
+    val badge = when {
+        row.onAir() -> liveBadge(row.series)
+        else -> seriesBadge(row)
+    } ?: return body
+    val text = SpannableString("$badge   $body")
+    text.setSpan(ForegroundColorSpan(badgeColor(row)), 0, badge.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+    text.setSpan(StyleSpan(Typeface.BOLD), 0, badge.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
     return text
+}
+
+private fun seriesBadge(row: CatalogRow): String? {
+    if (row.kind != CatalogRow.Kind.SESSION) return null
+    return row.series?.takeIf { it.isNotBlank() && it != "Other" && " · " !in it }
+}
+
+private fun badgeColor(row: CatalogRow): Int {
+    if (row.onAir()) return 0xFFFF3B30.toInt()
+    return when (row.series) {
+        "F1" -> 0xFFFF5A52.toInt()
+        "F2" -> 0xFF7EB6FF.toInt()
+        "F3" -> 0xFF7DDFB0.toInt()
+        "F1 Academy" -> 0xFFFF8DC6.toInt()
+        "Porsche" -> 0xFFFFD27A.toInt()
+        else -> 0xFFC8C8C8.toInt()
+    }
+}
+
+private fun liveBadge(series: String?): String {
+    val name = series?.takeIf { it.isNotBlank() && it != "Other" } ?: return "LIVE"
+    return "LIVE $name"
+}
+
+private fun withoutSeriesPrefix(body: String, series: String?): String {
+    if (series.isNullOrBlank() || series == "Other" || " · " in series) return body
+    val trimmed = body.trimStart()
+    if (!trimmed.regionMatches(0, series, 0, series.length, ignoreCase = true)) return body
+    val rest = trimmed.substring(series.length)
+    if (rest.firstOrNull()?.isWhitespace() != true) return body
+    return rest.trimStart().ifBlank { body }
 }
 
 private class RowAdapter(
@@ -619,10 +695,22 @@ private class RowAdapter(
     override fun onBindViewHolder(holder: Holder, position: Int) {
         val row = rows[position]
         holder.label.text = marked(row)
-        if (row.kind == CatalogRow.Kind.SEPARATOR) {
-            holder.label.setOnClickListener(null)
-        } else {
+        val open = row.kind != CatalogRow.Kind.SEPARATOR && row.watchable()
+        if (row.kind != CatalogRow.Kind.SEPARATOR) {
+            holder.label.setBackgroundResource(
+                if (row.watchable()) R.drawable.row_background else R.drawable.row_background_unavailable,
+            )
+            holder.label.setTextColor(if (row.watchable()) 0xFFFFFFFF.toInt() else 0xFF8A8A8A.toInt())
+            holder.label.isClickable = open
+        }
+        if (open) {
             holder.label.setOnClickListener { onClick(row) }
+            holder.label.setOnKeyListener(null)
+        } else {
+            holder.label.setOnClickListener(null)
+            holder.label.setOnKeyListener { _, keyCode, event ->
+                event.action == KeyEvent.ACTION_DOWN && isActivateKey(keyCode)
+            }
         }
     }
 
@@ -631,5 +719,12 @@ private class RowAdapter(
     companion object {
         private const val ROW = 0
         private const val SEPARATOR = 1
+
+        private fun isActivateKey(keyCode: Int): Boolean =
+            keyCode == KeyEvent.KEYCODE_DPAD_CENTER ||
+                keyCode == KeyEvent.KEYCODE_ENTER ||
+                keyCode == KeyEvent.KEYCODE_NUMPAD_ENTER ||
+                keyCode == KeyEvent.KEYCODE_BUTTON_A ||
+                keyCode == KeyEvent.KEYCODE_BUTTON_SELECT
     }
 }
