@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<full-backup-content>
+    <exclude domain="sharedpref" path="f1_session" />
+    <exclude domain="sharedpref" path="f1_session.xml" />
+    <exclude domain="sharedpref" path="__androidx_security_crypto_encrypted_prefs__" />
+    <exclude domain="database" path="webview.db" />
+    <exclude domain="database" path="webviewCache.db" />
+    <exclude domain="file" path="app_webview/" />
+    <exclude domain="root" path="app_webview/" />
+</full-backup-content>
